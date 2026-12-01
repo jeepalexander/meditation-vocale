@@ -489,9 +489,13 @@ $('audioDelBtn').onclick = () => askConfirm("Retirer l'audio importé de ce text
 /* ---------- Voix Marie (Mistral, Voxtral TTS d'origine) ---------- */
 const MISTRAL_MODEL = 'voxtral-mini-tts-2603';
 const MISTRAL_URL = 'https://api.mistral.ai/v1/audio/speech';
-const MISTRAL_VOICES = [
-  ['fr_marie_curious', 'Marie — curieuse'], ['fr_marie_neutral', 'Marie — neutre'], ['fr_marie_sad', 'Marie — douce (triste)'],
-  ['fr_marie_happy', 'Marie — joyeuse'], ['fr_marie_excited', 'Marie — enthousiaste']
+const MISTRAL_V3 = 'voxtral-mini-tts-3-0';
+const MISTRAL_VOICES = [   // [identifiant, libellé, modèle]
+  ['fr_marie_curious', 'Marie — curieuse', MISTRAL_MODEL], ['fr_marie_neutral', 'Marie — neutre', MISTRAL_MODEL],
+  ['fr_marie_sad', 'Marie — douce (triste)', MISTRAL_MODEL], ['fr_marie_happy', 'Marie — joyeuse', MISTRAL_MODEL],
+  ['fr_marie_excited', 'Marie — enthousiaste', MISTRAL_MODEL],
+  ['voice_592', 'Marie (Voxtral 3)', MISTRAL_V3], ['voice_3137', 'Manon (Voxtral 3)', MISTRAL_V3],
+  ['voice_589', 'Léa (Voxtral 3)', MISTRAL_V3], ['voice_3141', 'Camille (Voxtral 3)', MISTRAL_V3]
 ];
 const MKEY = 'mv-mistral-v1';
 let mistral = {};
@@ -501,7 +505,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function fillMistralForm(){
   const sel = $('mVoice'); sel.innerHTML = '';
-  MISTRAL_VOICES.forEach(([id, label]) => { const o = document.createElement('option'); o.value = id; o.textContent = label; sel.appendChild(o); });
+  const groups = {};
+  MISTRAL_VOICES.forEach(([id, label, model]) => {
+    const g = model === MISTRAL_V3 ? 'Voxtral 3 — autres voix' : 'Voxtral d\'origine — Marie et ses émotions';
+    if (!groups[g]){ groups[g] = document.createElement('optgroup'); groups[g].label = g; sel.appendChild(groups[g]); }
+    const o = document.createElement('option'); o.value = id; o.textContent = label; groups[g].appendChild(o);
+  });
   sel.value = mistral.voice || 'fr_marie_curious';
   $('mKey').value = mistral.key || '';
   $('mProxy').value = mistral.proxy || '';
@@ -524,7 +533,8 @@ function showMNote(t){ const n = $('mNote'); n.textContent = t; n.classList.remo
 class MistralError extends Error { constructor(code, msg){ super(msg); this.code = code; } }
 
 async function mistralSpeech(text){
-  const body = JSON.stringify({ model: MISTRAL_MODEL, input: text, voice_id: mistral.voice || 'fr_marie_curious', response_format: 'mp3' });
+  const vdef = MISTRAL_VOICES.find(v => v[0] === mistral.voice) || MISTRAL_VOICES[0];
+  const body = JSON.stringify({ model: vdef[2], input: text, voice_id: mistral.voice || 'fr_marie_curious', response_format: 'mp3' });
   const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + mistral.key };
   const urls = mistral.proxy ? [mistral.proxy] : [MISTRAL_URL];
   for (let attempt = 0; attempt < 5; attempt++){
