@@ -532,16 +532,28 @@ function showMNote(t){ const n = $('mNote'); n.textContent = t; n.classList.remo
 
 class MistralError extends Error { constructor(code, msg){ super(msg); this.code = code; } }
 
-async function mistralSpeech(text){
+const speechCache = new Map();   // garde les morceaux déjà générés pendant la session
+let lastCall = 0;
+async function mistralSpeech(text, onWait){
+  const ck = (mistral.voice || '') + '|' + text;
+  if (speechCache.has(ck)) return speechCache.get(ck).slice(0);
   const vdef = MISTRAL_VOICES.find(v => v[0] === mistral.voice) || MISTRAL_VOICES[0];
   const body = JSON.stringify({ model: vdef[2], input: text, voice_id: mistral.voice || 'fr_marie_curious', response_format: 'mp3' });
   const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + mistral.key };
   const urls = mistral.proxy ? [mistral.proxy] : [MISTRAL_URL];
-  for (let attempt = 0; attempt < 5; attempt++){
+  const waits = [6, 12, 20, 30, 45];   // secondes, quand Mistral demande de ralentir
+  for (let attempt = 0; attempt <= waits.length; attempt++){
+    const since = Date.now() - lastCall;
+    if (since < 2500) await sleep(2500 - since);
+    lastCall = Date.now();
     let res;
     try { res = await fetch(urls[0], { method: 'POST', headers, body }); }
     catch(e){ throw new MistralError(mistral.proxy ? 'proxy' : 'cors', e.message); }
-    if (res.status === 429){ await sleep(2500 * (attempt + 1)); continue; }
+    if (res.status === 429){
+      if (attempt === waits.length) break;
+      for (let w = waits[attempt]; w > 0; w--){ if (onWait) onWait(w); await sleep(1000); }
+      continue;
+    }
     if (!res.ok){
       const detail = (await res.text().catch(() => '')).slice(0, 300);
       throw new MistralError(res.status === 401 ? 'key' : (res.status === 402 ? 'billing' : 'http'), `${res.status} ${detail}`);
@@ -551,6 +563,7 @@ async function mistralSpeech(text){
     const bin = atob(data.audio_data);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    speechCache.set(ck, bytes.buffer.slice(0));
     return bytes.buffer;
   }
   throw new MistralError('rate', 'trop de demandes');
@@ -585,18 +598,28 @@ async function generateMistral(){
   try {
     const parts = [], segs = []; let total = 0, n = 0;
     const sr = ac.sampleRate, pause = Math.round(sr * 1.0);
-    for (let i = 0; i < ps.length; i++){
-      note.textContent = `✦ Voix Marie : paragraphe ${i+1} sur ${ps.length}…`;
-      const buf = await decodeAudio(ac, await mistralSpeech(ps[i]));
-      const lens = sentences(ps[i]).map(s => s.length);
-      const local = segmentAudio(buf, lens, new Set([lens.length - 1]));
+    // Regroupe les paragraphes en quelques demandes (≤ 1800 caractères chacune)
+    const chunks = []; let cur = [];
+    for (const p of ps){
+      if (cur.length && cur.join('\n\n').length + p.length > 1800){ chunks.push(cur); cur = []; }
+      cur.push(p);
+    }
+    if (cur.length) chunks.push(cur);
+    const label0 = (MISTRAL_VOICES.find(v => v[0] === mistral.voice) || [0, 'Marie'])[1];
+    for (let i = 0; i < chunks.length; i++){
+      const step = `✦ ${label0} : partie ${i+1} sur ${chunks.length}…`;
+      note.textContent = step;
+      const ab = await mistralSpeech(chunks[i].join('\n\n'), w => { note.textContent = `${step} Mistral demande de patienter (${w} s)`; });
+      const buf = await decodeAudio(ac, ab);
+      const lens = [], ends = new Set(); let k = 0;
+      chunks[i].forEach(p => { sentences(p).forEach(x => { lens.push(x.length); k++; }); ends.add(k - 1); });
+      const local = segmentAudio(buf, lens, ends);
       const offset = total / sr;
       local.forEach(([a, b]) => segs.push([+(a + offset).toFixed(3), +(b + offset).toFixed(3)]));
       n += lens.length;
       const mono = toMono(buf);
       parts.push(mono); total += mono.length;
-      if (i < ps.length - 1){ parts.push(new Float32Array(pause)); total += pause; }
-      if (!mistral.proxy) await sleep(300);
+      if (i < chunks.length - 1){ parts.push(new Float32Array(pause)); total += pause; }
     }
     const all = new Float32Array(total); let o = 0;
     for (const p of parts){ all.set(p, o); o += p.length; }
@@ -618,7 +641,7 @@ async function generateMistral(){
       c === 'proxy' ? "Le relais ne répond pas. Vérifie son adresse dans ✦ Voix Marie." :
       c === 'key' ? "Clé Mistral refusée. Vérifie-la dans ✦ Voix Marie." :
       c === 'billing' ? "Mistral demande d'activer la facturation pour cette voix (console.mistral.ai)." :
-      c === 'rate' ? "Trop de demandes d'un coup. Réessaie dans une minute." :
+      c === 'rate' ? "Mistral limite le nombre de demandes (offre gratuite). Réessaie dans quelques minutes : ce qui est déjà généré est gardé." :
       "La génération a échoué : " + (e && e.message ? e.message : 'erreur inconnue');
   } finally {
     try { ac.close(); } catch(e) {}
