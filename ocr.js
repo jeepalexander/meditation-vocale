@@ -8,6 +8,7 @@ const OCR = (() => {
         workerPath: base() + 'vendor/tesseract/worker.min.js',
         corePath: base() + 'vendor/tesseract/core',
         langPath: base() + 'lang',
+        workerBlobURL: false, // CSP stricte : le moteur tourne depuis son propre fichier, pas depuis une adresse blob:
         gzip: true,
         cacheMethod: 'none',
         logger: m => { if (OCR._onProgress) OCR._onProgress(m); }
