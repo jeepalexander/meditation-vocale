@@ -35,11 +35,13 @@ const DB = (() => {
   let p = null;
   function open(){
     if (!p) p = new Promise((res, rej) => {
-      const r = indexedDB.open('meditation-vocale', 1);
+      const r = indexedDB.open('meditation-vocale', 2);
       r.onupgradeneeded = () => {
         const db = r.result;
         if (!db.objectStoreNames.contains('texts')) db.createObjectStore('texts', { keyPath:'id' });
         if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath:'id' });
+        // Morceaux de voix Mistral déjà payés : on ne les redemande jamais
+        if (!db.objectStoreNames.contains('tts')) db.createObjectStore('tts', { keyPath:'k' });
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -515,7 +517,16 @@ function fillMistralForm(){
   $('mKey').value = mistral.key || '';
   $('mProxy').value = mistral.proxy || '';
   $('mNote').classList.add('hidden');
+  updateCost();
 }
+function updateCost(){
+  const el = $('mCost'); if (!el || !current) return;
+  const chars = parse(current.text).join('\n\n').length;
+  const v3 = (MISTRAL_VOICES.find(v => v[0] === $('mVoice').value) || [])[2] === MISTRAL_V3;
+  const usd = chars / 1e6 * (v3 ? 13 : 16);
+  el.textContent = `Ce texte fait ${chars} caractères (≈ ${usd < 0.01 ? 'moins d\'1 centime' : Math.ceil(usd * 100) + ' centime(s)'} en offre payante). Les parties déjà générées avec cette voix sont reprises sans rien redemander à Mistral.`;
+}
+$('mVoice').onchange = updateCost;
 $('mistralBtn').onclick = () => { stopAll(true); fillMistralForm(); $('mistralModal').classList.add('open'); };
 $('mCancel').onclick = () => $('mistralModal').classList.remove('open');
 $('mGo').onclick = async () => {
@@ -534,14 +545,21 @@ class MistralError extends Error { constructor(code, msg){ super(msg); this.code
 
 const speechCache = new Map();   // garde les morceaux déjà générés pendant la session
 let lastCall = 0;
+let paidChars = 0;               // caractères réellement envoyés à Mistral pendant cette génération
+// 429 « quota » (mensuel, crédits, budget) : inutile de réessayer, on s'arrête tout de suite
+const QUOTA_RE = /month|quota|budget|credit|token|capacity|plan|tier|billing|payment/i;
 async function mistralSpeech(text, onWait){
   const ck = (mistral.voice || '') + '|' + text;
   if (speechCache.has(ck)) return speechCache.get(ck).slice(0);
+  try {
+    const hit = await DB.get('tts', ck);
+    if (hit && hit.ab){ speechCache.set(ck, hit.ab.slice(0)); return hit.ab.slice(0); }
+  } catch(e) {}
   const vdef = MISTRAL_VOICES.find(v => v[0] === mistral.voice) || MISTRAL_VOICES[0];
   const body = JSON.stringify({ model: vdef[2], input: text, voice_id: mistral.voice || 'fr_marie_curious', response_format: 'mp3' });
   const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + mistral.key };
   const urls = mistral.proxy ? [mistral.proxy] : [MISTRAL_URL];
-  const waits = [6, 12, 20, 30, 45];   // secondes, quand Mistral demande de ralentir
+  const waits = [10, 30];   // secondes, quand Mistral demande de ralentir (2 essais de plus, pas davantage)
   for (let attempt = 0; attempt <= waits.length; attempt++){
     const since = Date.now() - lastCall;
     if (since < 2500) await sleep(2500 - since);
@@ -550,13 +568,17 @@ async function mistralSpeech(text, onWait){
     try { res = await fetch(urls[0], { method: 'POST', headers, body }); }
     catch(e){ throw new MistralError(mistral.proxy ? 'proxy' : 'cors', e.message); }
     if (res.status === 429){
-      if (attempt === waits.length) break;
+      const detail = (await res.text().catch(() => '')).slice(0, 300);
+      if (QUOTA_RE.test(detail)) throw new MistralError('quota', `429 ${detail}`);
+      if (attempt === waits.length) throw new MistralError('rate', `429 ${detail}`);
       for (let w = waits[attempt]; w > 0; w--){ if (onWait) onWait(w); await sleep(1000); }
       continue;
     }
     if (!res.ok){
       const detail = (await res.text().catch(() => '')).slice(0, 300);
-      throw new MistralError(res.status === 401 ? 'key' : (res.status === 402 ? 'billing' : 'http'), `${res.status} ${detail}`);
+      const code = res.status === 401 ? 'key' : res.status === 402 ? 'billing' : res.status === 403 ? 'blocked'
+        : QUOTA_RE.test(detail) ? 'quota' : 'http';
+      throw new MistralError(code, `${res.status} ${detail}`);
     }
     const data = await res.json();
     if (!data.audio_data) throw new MistralError('http', 'réponse sans audio');
@@ -564,6 +586,8 @@ async function mistralSpeech(text, onWait){
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     speechCache.set(ck, bytes.buffer.slice(0));
+    paidChars += text.length;
+    try { await DB.put('tts', { k: ck, ab: bytes.buffer.slice(0), at: Date.now() }); } catch(e) {}
     return bytes.buffer;
   }
   throw new MistralError('rate', 'trop de demandes');
@@ -595,6 +619,7 @@ async function generateMistral(){
   const btns = [$('mistralBtn'), $('audioBtn')]; btns.forEach(b => b.disabled = true);
   const AC = window.AudioContext || window.webkitAudioContext;
   let ac; try { ac = new AC({ sampleRate: 24000 }); } catch(e) { ac = new AC(); }
+  paidChars = 0;
   try {
     const parts = [], segs = []; let total = 0, n = 0;
     const sr = ac.sampleRate, pause = Math.round(sr * 1.0);
@@ -633,7 +658,7 @@ async function generateMistral(){
     await saveText(t);
     store.voiceByText = store.voiceByText || {}; store.voiceByText[t.id] = 'import'; persist();
     await openReader(t.id);
-    setStatus(`Voix ${label} prête (${n} phrases). Appuie sur ▶ pour écouter.`);
+    setStatus(`Voix ${label} prête (${n} phrases). ` + (paidChars ? `${paidChars} caractères envoyés à Mistral.` : 'Rien de nouveau envoyé à Mistral (déjà généré).') + ' Appuie sur ▶ pour écouter.');
   } catch(e){
     const c = e && e.code;
     note.textContent =
@@ -642,6 +667,8 @@ async function generateMistral(){
       c === 'key' ? "Clé Mistral refusée. Vérifie-la dans ✦ Voix Marie." :
       c === 'billing' ? "Mistral demande d'activer la facturation pour cette voix (console.mistral.ai)." :
       c === 'rate' ? "Mistral limite le nombre de demandes (offre gratuite). Réessaie dans quelques minutes : ce qui est déjà généré est gardé." :
+      c === 'quota' ? "Le quota gratuit de Mistral est épuisé (consommation trop élevée). L'application s'est arrêtée pour ne rien dépenser de plus. Regarde console.mistral.ai › Limits pour savoir quand il se recharge. Ce qui est déjà généré est gardé et ne sera plus redemandé. Détail : " + e.message :
+      c === 'blocked' ? "Mistral refuse l'accès avec cette clé (compte limité, ou voix non incluse dans ton offre). Essaie Marie — curieuse, ou regarde console.mistral.ai. Détail : " + e.message :
       "La génération a échoué : " + (e && e.message ? e.message : 'erreur inconnue');
   } finally {
     try { ac.close(); } catch(e) {}
