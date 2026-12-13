@@ -491,17 +491,16 @@ $('audioDelBtn').onclick = () => askConfirm("Retirer l'audio importé de ce text
 /* ---------- Voix Marie (Mistral, Voxtral TTS d'origine) ---------- */
 const MISTRAL_MODEL = 'voxtral-mini-tts-2603';
 const MISTRAL_URL = 'https://api.mistral.ai/v1/audio/speech';
-const MISTRAL_V3 = 'voxtral-mini-tts-3-0';
 const MISTRAL_VOICES = [   // [identifiant, libellé, modèle]
   ['fr_marie_curious', 'Marie — curieuse', MISTRAL_MODEL], ['fr_marie_neutral', 'Marie — neutre', MISTRAL_MODEL],
   ['fr_marie_sad', 'Marie — douce (triste)', MISTRAL_MODEL], ['fr_marie_happy', 'Marie — joyeuse', MISTRAL_MODEL],
-  ['fr_marie_excited', 'Marie — enthousiaste', MISTRAL_MODEL],
-  ['voice_592', 'Marie (Voxtral 3)', MISTRAL_V3], ['voice_3137', 'Manon (Voxtral 3)', MISTRAL_V3],
-  ['voice_589', 'Léa (Voxtral 3)', MISTRAL_V3], ['voice_3141', 'Camille (Voxtral 3)', MISTRAL_V3]
+  ['fr_marie_excited', 'Marie — enthousiaste', MISTRAL_MODEL]
 ];
 const MKEY = 'mv-mistral-v1';
 let mistral = {};
 try { mistral = JSON.parse(localStorage.getItem(MKEY) || '{}'); } catch(e) {}
+// Les voix Voxtral 3 ont été retirées : on revient à Marie — curieuse si l'une d'elles était choisie
+if (mistral.voice && !MISTRAL_VOICES.some(v => v[0] === mistral.voice)) mistral.voice = 'fr_marie_curious';
 function saveMistral(){ try { localStorage.setItem(MKEY, JSON.stringify(mistral)); } catch(e) {} }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -509,7 +508,7 @@ function fillMistralForm(){
   const sel = $('mVoice'); sel.innerHTML = '';
   const groups = {};
   MISTRAL_VOICES.forEach(([id, label, model]) => {
-    const g = model === MISTRAL_V3 ? 'Voxtral 3 — autres voix' : 'Voxtral d\'origine — Marie et ses émotions';
+    const g = 'Voxtral d\'origine — Marie et ses émotions';
     if (!groups[g]){ groups[g] = document.createElement('optgroup'); groups[g].label = g; sel.appendChild(groups[g]); }
     const o = document.createElement('option'); o.value = id; o.textContent = label; groups[g].appendChild(o);
   });
@@ -522,8 +521,7 @@ function fillMistralForm(){
 function updateCost(){
   const el = $('mCost'); if (!el || !current) return;
   const chars = parse(current.text).join('\n\n').length;
-  const v3 = (MISTRAL_VOICES.find(v => v[0] === $('mVoice').value) || [])[2] === MISTRAL_V3;
-  const usd = chars / 1e6 * (v3 ? 13 : 16);
+  const usd = chars / 1e6 * 16;
   el.textContent = `Ce texte fait ${chars} caractères (≈ ${usd < 0.01 ? 'moins d\'1 centime' : Math.ceil(usd * 100) + ' centime(s)'} en offre payante). Les parties déjà générées avec cette voix sont reprises sans rien redemander à Mistral.`;
 }
 $('mVoice').onchange = updateCost;
