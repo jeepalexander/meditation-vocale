@@ -110,6 +110,7 @@
       <h1>Ma bibliothèque<br><span style="font-size:1rem;color:var(--muted);font-family:inherit">Textes de méditation</span></h1>
       <button class="icon-btn themeBtn" title="Mode sombre">☾</button>
     </header>
+    <button class="icon-btn primary hidden" id="updBanner" style="width:100%;margin-bottom:12px"></button>
     <p class="lib-intro">Choisis un texte pour l'écouter, ou ajoutes-en un en photographiant une page.</p>
     <div class="add-row">
       <button class="add-card" id="addPhotoCard"><span class="big">📷</span><b>Depuis une photo</b><small>Page de livre, document…</small></button>
@@ -121,6 +122,8 @@
       <span><button id="exportBtn">Sauvegarder mes textes</button> · <button id="importBtn">Restaurer une sauvegarde</button></span>
       <input type="file" id="importInput" accept="application/json,.json" class="hidden">
       <span id="installNote" class="hidden"></span>
+      <span><span id="verLbl">Version</span> · <button id="updBtn">Vérifier les mises à jour</button></span>
+      <span id="updStatus"></span>
     </div>
   </section>
 
@@ -210,6 +213,18 @@
     <div class="actions">
       <button class="icon-btn" id="mCancel">Annuler</button>
       <button class="icon-btn primary" id="mGo">Générer la voix</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="newsModal">
+  <div class="sheet" style="max-width:460px">
+    <h2>Nouvelle version</h2>
+    <p id="newsText"></p>
+    <ul id="newsList" style="margin:0;padding-left:20px;font-size:.9rem;line-height:1.5"></ul>
+    <div class="actions">
+      <button class="icon-btn" id="newsLater">Plus tard</button>
+      <button class="icon-btn primary" id="newsOk">Installer maintenant</button>
     </div>
   </div>
 </div>

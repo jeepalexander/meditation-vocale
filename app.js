@@ -845,6 +845,105 @@ applyTheme();
 loadLibrary();
 loadVoices();
 if (synth) synth.onvoiceschanged = loadVoices;
-if ('serviceWorker' in navigator && location.protocol !== 'file:'){
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+/* ---------- Version et mises à jour (même principe que Belvédère) ----------
+   sw.js télécharge tout seul la nouvelle version, mais continue de servir l'ancienne
+   tant que tu n'as pas touché « Installer » : aucune mise à jour ne s'installe d'elle-même. */
+const APP_VERSION = '1.0.0';
+const UPDATE_SEEN_KEY = 'mv-maj-vue', UPDATE_CHECK_MIN_MS = 30 * 60 * 1000;
+let activeVersion = null, updateState = null, lastUpdateCheck = 0, newsOpen = false, newsTimer = null;
+function compareVersions(a, b){
+  const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
+  for (let i = 0; i < 3; i++){ const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+const isUpdateReady = () => !!(activeVersion && compareVersions(activeVersion, APP_VERSION) > 0);
+function swAsk(type, timeout = 2500){
+  const sw = 'serviceWorker' in navigator && navigator.serviceWorker.controller;
+  if (!sw) return Promise.resolve(null);
+  return new Promise(res => {
+    const ch = new MessageChannel(), t = setTimeout(() => res(null), timeout);
+    ch.port1.onmessage = e => { clearTimeout(t); res(e.data); };
+    try { sw.postMessage({ type }, [ch.port2]); } catch(e) { clearTimeout(t); res(null); }
+  });
+}
+async function refreshUpdateState(){
+  const e = await swAsk('ETAT_MAJ');
+  if (e && typeof e.version === 'string'){ updateState = e; activeVersion = e.version; }
+  return e;
+}
+function newsBetween(all, from, to){
+  const out = [];
+  Object.keys(all || {}).filter(v => compareVersions(v, from) > 0 && compareVersions(v, to) <= 0).sort(compareVersions)
+    .forEach(v => (Array.isArray(all[v]) ? all[v] : []).forEach(t => { if (t && !out.includes(t)) out.push(t); }));
+  return out.length ? out : ['Petites corrections et améliorations.'];
+}
+function setUpdateStatusText(t){ if (!isUpdateReady()) $('updStatus').textContent = t; }
+function renderUpdateStatus(){
+  const ready = isUpdateReady();
+  $('verLbl').textContent = 'Version ' + APP_VERSION;
+  const b = $('updBtn'); b.textContent = ready ? 'Installer la mise à jour' : 'Vérifier les mises à jour';
+  b.onclick = ready ? openUpdateNews : checkForUpdate;
+  if (ready) $('updStatus').textContent = 'Mise à jour téléchargée : version ' + activeVersion;
+  const ub = $('updBanner'); ub.classList.toggle('hidden', !ready);
+  ub.textContent = ready ? `Nouvelle version ${activeVersion} disponible — voir ce qui change` : '';
+  ub.onclick = openUpdateNews;
+  clearTimeout(newsTimer); newsTimer = setTimeout(maybeShowUpdateNews, 1200);
+}
+// La fenêtre s'ouvre d'elle-même une seule fois par version, et seulement dans la bibliothèque
+// (jamais pendant une lecture). Ensuite, le bandeau et le bouton du bas la rouvrent.
+function maybeShowUpdateNews(){
+  if (newsOpen || !updateState || !isUpdateReady() || $('libView').classList.contains('hidden')) return;
+  let seen = null; try { seen = localStorage.getItem(UPDATE_SEEN_KEY); } catch(e) {}
+  if (seen === activeVersion) return;
+  try { localStorage.setItem(UPDATE_SEEN_KEY, activeVersion); } catch(e) {}
+  openUpdateNews();
+}
+async function openUpdateNews(){
+  if (newsOpen) return;
+  newsOpen = true;
+  try {
+    if (!updateState || updateState.version !== activeVersion) await refreshUpdateState();
+    if (!updateState) return applyUpdate();
+    $('newsText').textContent = `La version ${activeVersion} est prête. Voici ce qui change :`;
+    const ul = $('newsList'); ul.textContent = '';
+    for (const t of newsBetween(updateState.nouveautes, APP_VERSION, activeVersion)){ const li = document.createElement('li'); li.textContent = t; ul.append(li); }
+    $('newsModal').classList.add('open');
+    const ok = await new Promise(res => { $('newsOk').onclick = () => res(true); $('newsLater').onclick = () => res(false); });
+    $('newsModal').classList.remove('open');
+    if (ok) return applyUpdate();
+  } finally { newsOpen = false; }
+}
+async function checkForUpdate(){
+  if (!('serviceWorker' in navigator)){ setUpdateStatusText('Mises à jour indisponibles sur ce navigateur.'); return; }
+  setUpdateStatusText('Vérification…');
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg){ setUpdateStatusText("Mode hors ligne pas encore installé : relance l'application."); return; }
+    lastUpdateCheck = Date.now();
+    await reg.update();
+    if (reg.installing || reg.waiting) setUpdateStatusText('Téléchargement de la mise à jour…');
+    else { const t = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); setUpdateStatusText(`À jour · vérifié à ${t}`); }
+  } catch(e) { setUpdateStatusText('Vérification impossible : ' + (e.message || e.name || 'erreur inconnue')); }
+}
+async function applyUpdate(){
+  stopAll(true);
+  if (updateState) await swAsk('ACCEPTER', 4000);
+  location.reload();
+}
+renderUpdateStatus();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.addEventListener('message', e => {
+    const d = e.data; if (!d || d.type !== 'SW_ACTIVATED' || typeof d.version !== 'string') return;
+    activeVersion = d.version; refreshUpdateState().then(renderUpdateStatus);
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => refreshUpdateState().then(e => { if (e) renderUpdateStatus(); }));
+  // updateViaCache 'none' : sw.js est toujours redemandé au serveur, jamais pris dans le cache du navigateur
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { lastUpdateCheck = Date.now(); reg.update().catch(() => {}); }).catch(() => {});
+  refreshUpdateState().then(e => { if (e) renderUpdateStatus(); });
+  // Quand on revient dans l'application (au plus toutes les 30 min), on revérifie
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || Date.now() - lastUpdateCheck < UPDATE_CHECK_MIN_MS) return;
+    lastUpdateCheck = Date.now();
+    navigator.serviceWorker.getRegistration().then(reg => reg && reg.update()).catch(() => {});
+  });
 }

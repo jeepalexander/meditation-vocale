@@ -1,0 +1,8 @@
+{
+  "1.0.0": [
+    "Les mises à jour s'annoncent : tu vois ce qui change et tu choisis « Installer maintenant » ou « Plus tard ».",
+    "Le numéro de version s'affiche en bas de la bibliothèque, avec un bouton « Vérifier les mises à jour ».",
+    "Les voix Voxtral 3 sont retirées : il reste les Marie d'origine.",
+    "Une voix déjà générée n'est plus jamais redemandée à Mistral."
+  ]
+}
