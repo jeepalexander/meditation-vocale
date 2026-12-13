@@ -4,5 +4,9 @@
     "Le numéro de version s'affiche en bas de la bibliothèque, avec un bouton « Vérifier les mises à jour ».",
     "Les voix Voxtral 3 sont retirées : il reste les Marie d'origine.",
     "Une voix déjà générée n'est plus jamais redemandée à Mistral."
+  ],
+  "1.0.1": [
+    "La transcription des photos est bien plus fiable : moins de fautes, plus de charabia au bord de la page, et les paragraphes sont retrouvés.",
+    "Livre ouvert : les deux pages ne se mélangent plus, et la page voisine coupée par la photo est ignorée."
   ]
 }
