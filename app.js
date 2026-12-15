@@ -866,7 +866,7 @@ if (synth) synth.onvoiceschanged = loadVoices;
 /* ---------- Version et mises à jour (même principe que Belvédère) ----------
    sw.js télécharge tout seul la nouvelle version, mais continue de servir l'ancienne
    tant que tu n'as pas touché « Installer » : aucune mise à jour ne s'installe d'elle-même. */
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const UPDATE_SEEN_KEY = 'mv-maj-vue', UPDATE_CHECK_MIN_MS = 30 * 60 * 1000;
 let activeVersion = null, updateState = null, lastUpdateCheck = 0, newsOpen = false, newsTimer = null;
 function compareVersions(a, b){

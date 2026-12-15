@@ -4,7 +4,7 @@
    La nouvelle version se télécharge toute seule, mais l'ancienne reste servie tant que tu n'as pas
    touché « Installer » (message ACCEPTER), même après une fermeture de l'application.
    Les textes et audios (IndexedDB) ne sont jamais touchés. */
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const PREFIX = 'meditation-vocale-';
 const CACHE_NAME = PREFIX + 'app-' + APP_VERSION;
 const ETAT_CACHE = 'meditation-vocale-etat';

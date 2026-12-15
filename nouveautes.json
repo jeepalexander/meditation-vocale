@@ -8,5 +8,10 @@
   "1.0.1": [
     "La transcription des photos est bien plus fiable : moins de fautes, plus de charabia au bord de la page, et les paragraphes sont retrouvés.",
     "Livre ouvert : les deux pages ne se mélangent plus, et la page voisine coupée par la photo est ignorée."
+  ],
+  "1.1.0": [
+    "Nouvelle voix Google : le bouton « ✦ Voix Google » lit le texte avec une voix française de haute qualité (11 voix au choix, vitesse normale, posée ou lente).",
+    "Tu peux écouter un court essai de chaque voix avant de générer tout le texte.",
+    "Les voix Mistral (Marie) sont retirées, l'accès Mistral étant coupé."
   ]
 }
