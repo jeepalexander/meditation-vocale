@@ -40,7 +40,7 @@ const DB = (() => {
         const db = r.result;
         if (!db.objectStoreNames.contains('texts')) db.createObjectStore('texts', { keyPath:'id' });
         if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath:'id' });
-        // Morceaux de voix Mistral déjà payés : on ne les redemande jamais
+        // Morceaux de voix en ligne déjà payés : on ne les redemande jamais
         if (!db.objectStoreNames.contains('tts')) db.createObjectStore('tts', { keyPath:'k' });
       };
       r.onsuccess = () => res(r.result);
@@ -488,99 +488,115 @@ $('audioDelBtn').onclick = () => askConfirm("Retirer l'audio importé de ce text
   await saveText(t); await openReader(t.id);
 });
 
-/* ---------- Voix Marie (Mistral, Voxtral TTS d'origine) ---------- */
-const MISTRAL_MODEL = 'voxtral-mini-tts-2603';
-const MISTRAL_URL = 'https://api.mistral.ai/v1/audio/speech';
-const MISTRAL_VOICES = [   // [identifiant, libellé, modèle]
-  ['fr_marie_curious', 'Marie — curieuse', MISTRAL_MODEL], ['fr_marie_neutral', 'Marie — neutre', MISTRAL_MODEL],
-  ['fr_marie_sad', 'Marie — douce (triste)', MISTRAL_MODEL], ['fr_marie_happy', 'Marie — joyeuse', MISTRAL_MODEL],
-  ['fr_marie_excited', 'Marie — enthousiaste', MISTRAL_MODEL]
+/* ---------- Voix Google (Cloud Text-to-Speech, voix Chirp 3 HD) ---------- */
+// La clé Google est gardée par le relais Cloudflare : elle n'est jamais dans l'application.
+const RELAIS_URL = 'https://relais-meditation.jeanphilippealexander.workers.dev';
+const GOOGLE_VOICES = [   // [nom Google, libellé, groupe]
+  ['fr-FR-Chirp3-HD-Aoede', 'Aoede', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Leda', 'Leda', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Kore', 'Kore', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Sulafat', 'Sulafat', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Despina', 'Despina', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Vindemiatrix', 'Vindemiatrix', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Achernar', 'Achernar', 'Voix de femme'],
+  ['fr-FR-Chirp3-HD-Charon', 'Charon', "Voix d'homme"],
+  ['fr-FR-Chirp3-HD-Iapetus', 'Iapetus', "Voix d'homme"],
+  ['fr-FR-Chirp3-HD-Algieba', 'Algieba', "Voix d'homme"],
+  ['fr-FR-Chirp3-HD-Enceladus', 'Enceladus', "Voix d'homme"]
 ];
-const MKEY = 'mv-mistral-v1';
-let mistral = {};
-try { mistral = JSON.parse(localStorage.getItem(MKEY) || '{}'); } catch(e) {}
-// Les voix Voxtral 3 ont été retirées : on revient à Marie — curieuse si l'une d'elles était choisie
-if (mistral.voice && !MISTRAL_VOICES.some(v => v[0] === mistral.voice)) mistral.voice = 'fr_marie_curious';
-function saveMistral(){ try { localStorage.setItem(MKEY, JSON.stringify(mistral)); } catch(e) {} }
+const GKEY = 'mv-google-v1';
+let gtts = {};
+try { gtts = JSON.parse(localStorage.getItem(GKEY) || '{}'); } catch(e) {}
+if (!GOOGLE_VOICES.some(v => v[0] === gtts.voice)) gtts.voice = GOOGLE_VOICES[0][0];
+if (![1, 0.9, 0.8].includes(gtts.rate)) gtts.rate = 0.9;
+function saveGoogle(){ try { localStorage.setItem(GKEY, JSON.stringify(gtts)); } catch(e) {} }
+const voiceLabel = id => ((GOOGLE_VOICES.find(v => v[0] === id) || [0, 'Google'])[1]).split(' — ')[0];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function fillMistralForm(){
-  const sel = $('mVoice'); sel.innerHTML = '';
+function fillGoogleForm(){
+  const sel = $('gVoice'); sel.innerHTML = '';
   const groups = {};
-  MISTRAL_VOICES.forEach(([id, label, model]) => {
-    const g = 'Voxtral d\'origine — Marie et ses émotions';
+  GOOGLE_VOICES.forEach(([id, label, g]) => {
     if (!groups[g]){ groups[g] = document.createElement('optgroup'); groups[g].label = g; sel.appendChild(groups[g]); }
     const o = document.createElement('option'); o.value = id; o.textContent = label; groups[g].appendChild(o);
   });
-  sel.value = mistral.voice || 'fr_marie_curious';
-  $('mKey').value = mistral.key || '';
-  $('mProxy').value = mistral.proxy || '';
-  $('mNote').classList.add('hidden');
+  sel.value = gtts.voice;
+  $('gRate').value = String(gtts.rate);
+  $('gNote').classList.add('hidden');
   updateCost();
 }
+function readForm(){ gtts.voice = $('gVoice').value; gtts.rate = +$('gRate').value; saveGoogle(); }
 function updateCost(){
-  const el = $('mCost'); if (!el || !current) return;
+  const el = $('gCost'); if (!el || !current) return;
   const chars = parse(current.text).join('\n\n').length;
-  const usd = chars / 1e6 * 16;
-  el.textContent = `Ce texte fait ${chars} caractères (≈ ${usd < 0.01 ? 'moins d\'1 centime' : Math.ceil(usd * 100) + ' centime(s)'} en offre payante). Les parties déjà générées avec cette voix sont reprises sans rien redemander à Mistral.`;
+  el.textContent = `Ce texte fait ${chars.toLocaleString('fr-FR')} caractères. Google offre 1 million de caractères par mois avec ces voix (environ ${Math.max(1, Math.floor(1e6 / Math.max(chars, 1)))} textes comme celui-ci). Les parties déjà générées avec la même voix et la même vitesse sont reprises sans rien redemander.`;
 }
-$('mVoice').onchange = updateCost;
-$('mistralBtn').onclick = () => { stopAll(true); fillMistralForm(); $('mistralModal').classList.add('open'); };
-$('mCancel').onclick = () => $('mistralModal').classList.remove('open');
-$('mGo').onclick = async () => {
-  mistral.key = $('mKey').value.trim();
-  mistral.proxy = $('mProxy').value.trim().replace(/\/+$/, '');
-  mistral.voice = $('mVoice').value;
-  saveMistral();
-  if (!mistral.key){ showMNote('Colle d\'abord ta clé Mistral.'); return; }
-  if (mistral.proxy && !/^https:\/\//.test(mistral.proxy)){ showMNote('L\'adresse du relais doit commencer par https://'); return; }
-  $('mistralModal').classList.remove('open');
-  await generateMistral();
+$('gVoice').onchange = () => { readForm(); updateCost(); };
+$('gRate').onchange = () => { readForm(); updateCost(); };
+$('googleBtn').onclick = () => { stopAll(true); fillGoogleForm(); $('googleModal').classList.add('open'); };
+$('gCancel').onclick = () => { stopTry(); $('googleModal').classList.remove('open'); };
+$('gGo').onclick = async () => {
+  readForm(); stopTry();
+  $('googleModal').classList.remove('open');
+  await generateGoogle();
 };
-function showMNote(t){ const n = $('mNote'); n.textContent = t; n.classList.remove('hidden'); }
+function showGNote(t){ const n = $('gNote'); n.textContent = t; n.classList.remove('hidden'); }
 
-class MistralError extends Error { constructor(code, msg){ super(msg); this.code = code; } }
+// Essai d'écoute : une phrase courte (gardée elle aussi, donc payée une seule fois par voix)
+let tryAudio = null;
+function stopTry(){ if (tryAudio){ tryAudio.pause(); URL.revokeObjectURL(tryAudio.src); tryAudio = null; } }
+$('gTry').onclick = async () => {
+  readForm(); stopTry();
+  if (!navigator.onLine){ showGNote('Il faut une connexion internet pour essayer la voix.'); return; }
+  const b = $('gTry'); b.disabled = true; showGNote('Préparation de l\'essai…');
+  try {
+    const ab = await googleSpeech('Installe-toi confortablement. Laisse ta respiration trouver son rythme, doucement.');
+    tryAudio = new Audio(URL.createObjectURL(new Blob([ab], { type: 'audio/mpeg' })));
+    $('gNote').classList.add('hidden');
+    await tryAudio.play();
+  } catch(e){ showGNote(googleErrorText(e)); }
+  finally { b.disabled = false; }
+};
+
+class TtsError extends Error { constructor(code, msg){ super(msg); this.code = code; } }
 
 const speechCache = new Map();   // garde les morceaux déjà générés pendant la session
 let lastCall = 0;
-let paidChars = 0;               // caractères réellement envoyés à Mistral pendant cette génération
-// 429 « quota » (mensuel, crédits, budget) : inutile de réessayer, on s'arrête tout de suite
-const QUOTA_RE = /month|quota|budget|credit|token|capacity|plan|tier|billing|payment/i;
-async function mistralSpeech(text, onWait){
-  const ck = (mistral.voice || '') + '|' + text;
+let paidChars = 0;               // caractères réellement envoyés à Google pendant cette génération
+async function googleSpeech(text, onWait){
+  const ck = 'g|' + gtts.voice + '|' + gtts.rate + '|' + text;
   if (speechCache.has(ck)) return speechCache.get(ck).slice(0);
   try {
     const hit = await DB.get('tts', ck);
     if (hit && hit.ab){ speechCache.set(ck, hit.ab.slice(0)); return hit.ab.slice(0); }
   } catch(e) {}
-  const vdef = MISTRAL_VOICES.find(v => v[0] === mistral.voice) || MISTRAL_VOICES[0];
-  const body = JSON.stringify({ model: vdef[2], input: text, voice_id: mistral.voice || 'fr_marie_curious', response_format: 'mp3' });
-  const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + mistral.key };
-  const urls = mistral.proxy ? [mistral.proxy] : [MISTRAL_URL];
-  const waits = [10, 30];   // secondes, quand Mistral demande de ralentir (2 essais de plus, pas davantage)
+  const body = JSON.stringify({ text, voice: gtts.voice, rate: gtts.rate });
+  const waits = [10, 30];   // secondes, si Google demande de ralentir (2 essais de plus, pas davantage)
   for (let attempt = 0; attempt <= waits.length; attempt++){
     const since = Date.now() - lastCall;
-    if (since < 2500) await sleep(2500 - since);
+    if (since < 1000) await sleep(1000 - since);
     lastCall = Date.now();
     let res;
-    try { res = await fetch(urls[0], { method: 'POST', headers, body }); }
-    catch(e){ throw new MistralError(mistral.proxy ? 'proxy' : 'cors', e.message); }
-    if (res.status === 429){
-      const detail = (await res.text().catch(() => '')).slice(0, 300);
-      if (QUOTA_RE.test(detail)) throw new MistralError('quota', `429 ${detail}`);
-      if (attempt === waits.length) throw new MistralError('rate', `429 ${detail}`);
-      for (let w = waits[attempt]; w > 0; w--){ if (onWait) onWait(w); await sleep(1000); }
-      continue;
-    }
+    try { res = await fetch(RELAIS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }); }
+    catch(e){ throw new TtsError('proxy', e.message); }
     if (!res.ok){
-      const detail = (await res.text().catch(() => '')).slice(0, 300);
-      const code = res.status === 401 ? 'key' : res.status === 402 ? 'billing' : res.status === 403 ? 'blocked'
-        : QUOTA_RE.test(detail) ? 'quota' : 'http';
-      throw new MistralError(code, `${res.status} ${detail}`);
+      const detail = (await res.text().catch(() => '')).slice(0, 400);
+      if (res.status === 429 && /quota|exhausted/i.test(detail) && !/per minute/i.test(detail)) throw new TtsError('quota', `429 ${detail}`);
+      if (res.status === 429 || res.status === 503){
+        if (attempt === waits.length) throw new TtsError('rate', `${res.status} ${detail}`);
+        for (let w = waits[attempt]; w > 0; w--){ if (onWait) onWait(w); await sleep(1000); }
+        continue;
+      }
+      const code = /cle_absente/.test(detail) ? 'nokey'
+        : /SERVICE_DISABLED|has not been used|is disabled/i.test(detail) ? 'disabled'
+        : /BILLING/i.test(detail) ? 'billing'
+        : (res.status === 400 && /API key|API_KEY/i.test(detail)) || res.status === 401 || res.status === 403 ? 'key'
+        : 'http';
+      throw new TtsError(code, `${res.status} ${detail}`);
     }
     const data = await res.json();
-    if (!data.audio_data) throw new MistralError('http', 'réponse sans audio');
-    const bin = atob(data.audio_data);
+    if (!data.audioContent) throw new TtsError('http', 'réponse sans audio');
+    const bin = atob(data.audioContent);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     speechCache.set(ck, bytes.buffer.slice(0));
@@ -588,7 +604,18 @@ async function mistralSpeech(text, onWait){
     try { await DB.put('tts', { k: ck, ab: bytes.buffer.slice(0), at: Date.now() }); } catch(e) {}
     return bytes.buffer;
   }
-  throw new MistralError('rate', 'trop de demandes');
+  throw new TtsError('rate', 'trop de demandes');
+}
+function googleErrorText(e){
+  const c = e && e.code;
+  return c === 'proxy' ? "Le relais ne répond pas (pas de connexion, ou relais Cloudflare pas encore mis à jour)." :
+    c === 'nokey' ? "Le relais n'a pas encore la clé Google : ajoute-la dans Cloudflare (variable GOOGLE_TTS_KEY)." :
+    c === 'disabled' ? "L'API Text-to-Speech n'est pas activée dans le projet Google Cloud. Active « Cloud Text-to-Speech API » puis réessaie dans quelques minutes." :
+    c === 'billing' ? "Google demande d'activer la facturation du projet (une carte doit être liée, même pour la partie gratuite)." :
+    c === 'key' ? "Google refuse la clé. Vérifie la clé enregistrée dans Cloudflare et ses restrictions. Détail : " + e.message :
+    c === 'rate' ? "Google limite le nombre de demandes. Réessaie dans quelques minutes : ce qui est déjà généré est gardé." :
+    c === 'quota' ? "Le quota fixé dans Google Cloud est atteint. L'application s'est arrêtée. Ce qui est déjà généré est gardé. Détail : " + e.message :
+    "La génération a échoué : " + (e && e.message ? e.message : 'erreur inconnue');
 }
 
 function decodeAudio(ac, ab){
@@ -609,12 +636,12 @@ function encodeWav(samples, sr){
   return new Blob([buf], { type: 'audio/wav' });
 }
 
-async function generateMistral(){
+async function generateGoogle(){
   if (!current) return;
   const note = $('audioNote');
   const ps = parse(current.text);
   if (!navigator.onLine){ note.textContent = 'Il faut une connexion internet pour générer la voix.'; return; }
-  const btns = [$('mistralBtn'), $('audioBtn')]; btns.forEach(b => b.disabled = true);
+  const btns = [$('googleBtn'), $('audioBtn')]; btns.forEach(b => b.disabled = true);
   const AC = window.AudioContext || window.webkitAudioContext;
   let ac; try { ac = new AC({ sampleRate: 24000 }); } catch(e) { ac = new AC(); }
   paidChars = 0;
@@ -628,11 +655,11 @@ async function generateMistral(){
       cur.push(p);
     }
     if (cur.length) chunks.push(cur);
-    const label0 = (MISTRAL_VOICES.find(v => v[0] === mistral.voice) || [0, 'Marie'])[1];
+    const label0 = voiceLabel(gtts.voice);
     for (let i = 0; i < chunks.length; i++){
       const step = `✦ ${label0} : partie ${i+1} sur ${chunks.length}…`;
       note.textContent = step;
-      const ab = await mistralSpeech(chunks[i].join('\n\n'), w => { note.textContent = `${step} Mistral demande de patienter (${w} s)`; });
+      const ab = await googleSpeech(chunks[i].join('\n\n'), w => { note.textContent = `${step} Google demande de patienter (${w} s)`; });
       const buf = await decodeAudio(ac, ab);
       const lens = [], ends = new Set(); let k = 0;
       chunks[i].forEach(p => { sentences(p).forEach(x => { lens.push(x.length); k++; }); ends.add(k - 1); });
@@ -649,25 +676,16 @@ async function generateMistral(){
     const blob = encodeWav(all, sr);
     let t = current;
     if (t.builtin) t = { id:newId(), title:t.title, text:t.text, created:Date.now() };
-    const label = (MISTRAL_VOICES.find(v => v[0] === mistral.voice) || [0, 'Marie'])[1];
+    const label = voiceLabel(gtts.voice) + ' (Google)';
     const rec = { id:t.id, blob, segments:segs, name:label, n };
     await DB.put('audio', rec);
     t = { ...t, audio:{ name:rec.name, n } };
     await saveText(t);
     store.voiceByText = store.voiceByText || {}; store.voiceByText[t.id] = 'import'; persist();
     await openReader(t.id);
-    setStatus(`Voix ${label} prête (${n} phrases). ` + (paidChars ? `${paidChars} caractères envoyés à Mistral.` : 'Rien de nouveau envoyé à Mistral (déjà généré).') + ' Appuie sur ▶ pour écouter.');
+    setStatus(`Voix ${label} prête (${n} phrases). ` + (paidChars ? `${paidChars} caractères envoyés à Google.` : 'Rien de nouveau envoyé à Google (déjà généré).') + ' Appuie sur ▶ pour écouter.');
   } catch(e){
-    const c = e && e.code;
-    note.textContent =
-      c === 'cors' ? "Mistral refuse les demandes venant directement d'une page web. Il faut configurer le relais (voir l'aide dans ✦ Voix Marie)." :
-      c === 'proxy' ? "Le relais ne répond pas. Vérifie son adresse dans ✦ Voix Marie." :
-      c === 'key' ? "Clé Mistral refusée. Vérifie-la dans ✦ Voix Marie." :
-      c === 'billing' ? "Mistral demande d'activer la facturation pour cette voix (console.mistral.ai)." :
-      c === 'rate' ? "Mistral limite le nombre de demandes (offre gratuite). Réessaie dans quelques minutes : ce qui est déjà généré est gardé." :
-      c === 'quota' ? "Le quota gratuit de Mistral est épuisé (consommation trop élevée). L'application s'est arrêtée pour ne rien dépenser de plus. Regarde console.mistral.ai › Limits pour savoir quand il se recharge. Ce qui est déjà généré est gardé et ne sera plus redemandé. Détail : " + e.message :
-      c === 'blocked' ? "Mistral refuse l'accès avec cette clé (compte limité, ou voix non incluse dans ton offre). Essaie Marie — curieuse, ou regarde console.mistral.ai. Détail : " + e.message :
-      "La génération a échoué : " + (e && e.message ? e.message : 'erreur inconnue');
+    note.textContent = googleErrorText(e);
   } finally {
     try { ac.close(); } catch(e) {}
     btns.forEach(b => b.disabled = false);

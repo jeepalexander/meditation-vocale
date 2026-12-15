@@ -158,7 +158,7 @@
     </details>
 
     <div class="audio-box">
-      <button class="icon-btn primary" id="mistralBtn">✦ Voix Marie</button>
+      <button class="icon-btn primary" id="googleBtn">✦ Voix Google</button>
       <button class="icon-btn" id="audioBtn">🎧 Ajouter l'audio</button>
       <button class="icon-btn hidden" id="audioDelBtn">Retirer l'audio</button>
       <input type="file" id="audioInput" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" class="hidden">
@@ -200,19 +200,20 @@
   </div>
 </div>
 
-<div class="modal" id="mistralModal">
+<div class="modal" id="googleModal">
   <div class="sheet">
-    <h2>✦ Voix Marie (Mistral)</h2>
-    <p>Le téléphone demande à Mistral la lecture du texte affiché, puis l'enregistre dans l'application pour l'écouter même hors ligne. Coût indicatif : environ 2 centimes pour une page.</p>
-    <div class="row"><label for="mVoice">Voix</label><select id="mVoice"></select></div>
-    <div class="row"><label for="mKey">Clé d'API Mistral</label><input type="password" id="mKey" autocomplete="off" placeholder="Colle ta clé ici"></div>
-    <div class="row"><label for="mProxy">Adresse du relais</label><input type="text" id="mProxy" inputmode="url" autocomplete="off" placeholder="https://…workers.dev (facultatif)"></div>
-    <p>La clé reste enregistrée sur ce téléphone uniquement. Crée-la sur console.mistral.ai, rubrique « API Keys ».</p>
-    <p id="mCost"></p>
-    <div class="note hidden" id="mNote"></div>
+    <h2>✦ Voix Google</h2>
+    <p>Google lit le texte affiché avec une voix de haute qualité, puis l'application l'enregistre pour l'écouter même hors ligne.</p>
+    <div class="row"><label for="gVoice">Voix</label><select id="gVoice"></select></div>
+    <div class="row"><label for="gRate">Vitesse</label><select id="gRate">
+      <option value="1">Normale</option><option value="0.9">Posée</option><option value="0.8">Lente</option>
+    </select></div>
+    <div class="actions" style="justify-content:flex-start"><button class="icon-btn" id="gTry">▶ Écouter un essai</button></div>
+    <p id="gCost"></p>
+    <div class="note hidden" id="gNote"></div>
     <div class="actions">
-      <button class="icon-btn" id="mCancel">Annuler</button>
-      <button class="icon-btn primary" id="mGo">Générer la voix</button>
+      <button class="icon-btn" id="gCancel">Annuler</button>
+      <button class="icon-btn primary" id="gGo">Générer la voix</button>
     </div>
   </div>
 </div>
